@@ -12,6 +12,7 @@ const USER_DATA_DIR = path.join(__dirname, "..", ".playwright-profile");
 const REJECTED_DATA_PATH = path.join(__dirname, "..", "rejected-data.json");
 const DEFAULT_SSO_WAIT_MS = Number(process.env.SSO_WAIT_MS || 120000);
 const DEFAULT_CAPTCHA_WAIT_MS = Number(process.env.CAPTCHA_WAIT_MS || 120000);
+const DEFAULT_SPLIT_HOURS = Number(process.env.DEFAULT_SPLIT_HOURS || 2);
 const DEFAULT_CHROME_PATHS = [
   process.env.BROWSER_PATH,
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
@@ -49,6 +50,58 @@ function normalizeForMatch(value) {
   return normalizeValue(value).toLowerCase();
 }
 
+function pickRandomItem(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return "";
+  }
+
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+function titleCase(value) {
+  return normalizeValue(value)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function buildDescriptionOptions(row) {
+  const project = titleCase(row.project || "project work");
+  const qpmTask = normalizeValue(row.qpmTask || "assigned QPM task");
+  const task = normalizeValue(row.task || "task");
+  const subTask = normalizeValue(row.subTask || "sub task");
+
+  return [
+    `Worked on ${project} for ${task.toLowerCase()} under ${subTask.toLowerCase()}.`,
+    `Handled ${qpmTask.toLowerCase()} for ${project} with focus on ${subTask.toLowerCase()}.`,
+    `Spent time on ${task.toLowerCase()} and ${subTask.toLowerCase()} for ${project}.`,
+    `Continued ${project} work for ${qpmTask.toLowerCase()} and updated ${subTask.toLowerCase()}.`,
+    `Completed ${subTask.toLowerCase()} activities for ${project} as part of ${task.toLowerCase()}.`,
+    `Progressed ${qpmTask.toLowerCase()} work in ${project} with ${subTask.toLowerCase()} effort.`
+  ];
+}
+
+function buildGeneratedDescription(row, chunkIndex, chunkCount) {
+  const manualNotes = normalizeValue(row.notes || row.description);
+  if (manualNotes) {
+    return manualNotes;
+  }
+
+  const notesOptions = Array.isArray(row.notesOptions) && row.notesOptions.length > 0
+    ? row.notesOptions
+    : buildDescriptionOptions(row);
+  const selected = pickRandomItem(notesOptions) || "Worked on assigned project activities.";
+
+  if (chunkCount <= 1) {
+    return selected;
+  }
+
+  const chunkLabels = ["first", "second", "third", "fourth", "fifth", "sixth"];
+  const chunkLabel = chunkLabels[chunkIndex] || `part ${chunkIndex + 1}`;
+  return `${selected} ${chunkLabel.charAt(0).toUpperCase() + chunkLabel.slice(1)} ${chunkCount > 1 ? `2-hour slot` : "slot"}.`;
+}
+
 function normalizeDateForMatch(value) {
   const normalized = normalizeValue(value);
 
@@ -65,6 +118,50 @@ function normalizeDateForMatch(value) {
   return normalized;
 }
 
+function normalizeMonthFilter(value) {
+  const normalized = normalizeValue(value);
+
+  if (!normalized) {
+    return "";
+  }
+
+  if (/^\d{4}-\d{2}$/.test(normalized)) {
+    return normalized;
+  }
+
+  if (/^\d{2}$/.test(normalized)) {
+    const currentYear = new Date().getFullYear();
+    return `${currentYear}-${normalized}`;
+  }
+
+  const monthNames = {
+    january: "01",
+    february: "02",
+    march: "03",
+    april: "04",
+    may: "05",
+    june: "06",
+    july: "07",
+    august: "08",
+    september: "09",
+    october: "10",
+    november: "11",
+    december: "12"
+  };
+
+  const monthNumber = monthNames[normalized.toLowerCase()];
+  if (monthNumber) {
+    const currentYear = new Date().getFullYear();
+    return `${currentYear}-${monthNumber}`;
+  }
+
+  return normalized;
+}
+
+function getRejectedMonthFilter() {
+  return normalizeMonthFilter(process.env.REJECTED_MONTH || "");
+}
+
 function loadRejectedData() {
   if (!fs.existsSync(REJECTED_DATA_PATH)) {
     throw new Error(`Could not find rejected data file at ${REJECTED_DATA_PATH}`);
@@ -77,15 +174,56 @@ function loadRejectedData() {
     throw new Error("rejected-data.json must contain an object.");
   }
 
-  if (!parsed.rejectedDate) {
-    throw new Error("rejected-data.json must include a rejectedDate value.");
-  }
-
   if (!Array.isArray(parsed.rows)) {
     throw new Error("rejected-data.json must include a rows array.");
   }
 
-  return parsed;
+  if (!getRejectedMonthFilter()) {
+    throw new Error("Set REJECTED_MONTH in .env, for example REJECTED_MONTH=2026-03.");
+  }
+
+  return {
+    ...parsed,
+    rows: expandRejectedRows(parsed.rows)
+  };
+}
+
+function expandRejectedRows(rows) {
+  const expandedRows = [];
+
+  for (const row of rows) {
+    const totalHours = Number(row.hours ?? row.totalHours ?? DEFAULT_SPLIT_HOURS);
+    const splitHours = Number(row.splitHours || DEFAULT_SPLIT_HOURS);
+
+    if (!Number.isFinite(totalHours) || totalHours <= 0) {
+      continue;
+    }
+
+    if (!Number.isFinite(splitHours) || splitHours <= 0 || totalHours <= splitHours) {
+      expandedRows.push({
+        ...row,
+        hours: totalHours,
+        notes: buildGeneratedDescription(row, 0, 1)
+      });
+      continue;
+    }
+
+    const chunkCount = Math.ceil(totalHours / splitHours);
+    let remainingHours = totalHours;
+
+    for (let index = 0; index < chunkCount; index += 1) {
+      const chunkHours = Math.min(splitHours, remainingHours);
+      remainingHours -= chunkHours;
+
+      expandedRows.push({
+        ...row,
+        hours: chunkHours,
+        notes: buildGeneratedDescription(row, index, chunkCount)
+      });
+    }
+  }
+
+  return expandedRows;
 }
 
 async function getSelectOptionLabels(selectLocator) {
@@ -182,6 +320,66 @@ async function hasVisibleLocator(locator) {
   return locator.isVisible().catch(() => false);
 }
 
+async function extractRejectedRowDate(row) {
+  const dateCell = row.locator("td.custom-rozerndatepicker").first();
+  const dateInput = dateCell.locator("input.rz-inputtext").first();
+
+  const directValue =
+    (await dateInput.inputValue().catch(() => "")) ||
+    (await dateInput.getAttribute("value").catch(() => "")) ||
+    (await dateInput.getAttribute("aria-label").catch(() => ""));
+
+  const normalizedDirectValue = normalizeDateForMatch(directValue);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedDirectValue)) {
+    return normalizedDirectValue;
+  }
+
+  const monthText = normalizeValue(
+    await dateCell
+      .locator(".rz-calendar-month-dropdown .rz-dropdown-label")
+      .first()
+      .textContent()
+      .catch(() => "")
+  );
+  const yearText = normalizeValue(
+    await dateCell
+      .locator(".rz-calendar-year-dropdown .rz-dropdown-label")
+      .first()
+      .textContent()
+      .catch(() => "")
+  );
+  const activeDayText = normalizeValue(
+    await dateCell
+      .locator(".rz-calendar-view .rz-state-active")
+      .first()
+      .textContent()
+      .catch(() => "")
+  );
+
+  const monthMap = {
+    january: "01",
+    february: "02",
+    march: "03",
+    april: "04",
+    may: "05",
+    june: "06",
+    july: "07",
+    august: "08",
+    september: "09",
+    october: "10",
+    november: "11",
+    december: "12"
+  };
+
+  const monthNumber = monthMap[monthText.toLowerCase()];
+  if (monthNumber && /^\d{4}$/.test(yearText) && /^\d{1,2}$/.test(activeDayText)) {
+    return `${yearText}-${monthNumber}-${activeDayText.padStart(2, "0")}`;
+  }
+
+  const fallbackText = normalizeValue(await dateCell.textContent().catch(() => ""));
+  return normalizeDateForMatch(fallbackText);
+}
+
 async function waitForPageLoaderToDisappear(page, timeoutMs = 30000) {
   const loadingModal = page.locator(".modal-page-loading");
   const loadingBackdrop = page.locator(".modal-backdrop-page-loading");
@@ -197,6 +395,46 @@ async function waitForPageLoaderToDisappear(page, timeoutMs = 30000) {
     .waitFor({ state: "hidden", timeout: timeoutMs })
     .catch(() => null);
   await page.waitForTimeout(1000);
+}
+
+async function ensureAllRejectedRowsLoaded(page, maxPasses = 8) {
+  const rejectedRows = page.locator(".rejected-time-table tbody tr");
+  const tableContainer = page.locator(".rejected-time-table").first();
+  let previousCount = -1;
+  let stablePasses = 0;
+
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    const currentCount = await rejectedRows.count();
+
+    if (currentCount === previousCount) {
+      stablePasses += 1;
+    } else {
+      stablePasses = 0;
+      previousCount = currentCount;
+    }
+
+    if (stablePasses >= 2) {
+      break;
+    }
+
+    console.log(`Rejected rows currently loaded: ${currentCount}. Scrolling for more rows.`);
+
+    if (await hasVisibleLocator(tableContainer)) {
+      await tableContainer.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      }).catch(() => null);
+    }
+
+    await page.mouse.wheel(0, 3000).catch(() => null);
+    await page.evaluate(() => {
+      window.scrollTo(0, document.body.scrollHeight);
+    }).catch(() => null);
+
+    await waitForPageLoaderToDisappear(page, 10000);
+    await page.waitForTimeout(1000);
+  }
+
+  console.log(`Final rejected row count after scrolling: ${await rejectedRows.count()}`);
 }
 
 function buildTimestamp() {
@@ -407,8 +645,9 @@ async function navigateToRejectedTasks(page) {
   console.log(`Page title: ${await page.title().catch(() => "Unavailable")}`);
 }
 
-async function pickRejectedDate(page, rejectedDate) {
+async function pickRejectedRows(page) {
   await waitForPageLoaderToDisappear(page);
+  await ensureAllRejectedRowsLoaded(page);
   const rejectedRows = page.locator(".rejected-time-table tbody tr");
   const rejectedRowCount = await rejectedRows.count();
 
@@ -418,28 +657,23 @@ async function pickRejectedDate(page, rejectedDate) {
 
   const matchedRowIndexes = [];
   const availableDates = [];
-  const targetDate = normalizeDateForMatch(rejectedDate);
+  const targetMonth = getRejectedMonthFilter();
 
   for (let index = 0; index < rejectedRowCount; index += 1) {
     const row = rejectedRows.nth(index);
-    const dateInput = row.locator("td.custom-rozerndatepicker input.rz-inputtext").first();
-    const rawDate =
-      (await dateInput.inputValue().catch(() => "")) ||
-      (await dateInput.getAttribute("value").catch(() => "")) ||
-      (await dateInput.getAttribute("aria-label").catch(() => "")) ||
-      normalizeValue(await row.locator("td").nth(8).textContent().catch(() => ""));
-
-    const normalizedRowDate = normalizeDateForMatch(rawDate);
+    const normalizedRowDate = await extractRejectedRowDate(row);
     if (normalizedRowDate) {
       availableDates.push(normalizedRowDate);
     }
 
-    if (normalizedRowDate === targetDate) {
+    const rowMonth = normalizedRowDate.slice(0, 7);
+    if (targetMonth && rowMonth === targetMonth) {
       const checkbox = row.locator('input[name="row.IsSelected"]').first();
       if (await hasVisibleLocator(checkbox)) {
         await checkbox.check().catch(async () => {
           await checkbox.click();
         });
+        console.log(`Checked rejected row ${index + 1} for month ${targetMonth}.`);
       }
       matchedRowIndexes.push(index);
     }
@@ -447,11 +681,11 @@ async function pickRejectedDate(page, rejectedDate) {
 
   if (matchedRowIndexes.length === 0) {
     throw new Error(
-      `No rejected task rows matched rejectedDate "${rejectedDate}". Available row dates: ${availableDates.join(", ")}`
+      `No rejected task rows matched month "${targetMonth}". Available row dates: ${Array.from(new Set(availableDates)).join(", ")}`
     );
   }
 
-  console.log(`Matched rejected rows for date ${rejectedDate}: ${matchedRowIndexes.length}`);
+  console.log(`Matched rejected rows for month ${targetMonth}: ${matchedRowIndexes.length}`);
   return matchedRowIndexes;
 }
 
@@ -553,11 +787,11 @@ async function main() {
   try {
     await login(page);
     await navigateToRejectedTasks(page);
-    const matchedRowIndexes = await pickRejectedDate(page, rejectedData.rejectedDate);
+    const matchedRowIndexes = await pickRejectedRows(page);
 
     if (matchedRowIndexes.length < rejectedData.rows.length) {
       throw new Error(
-        `Matched ${matchedRowIndexes.length} rejected rows for ${rejectedData.rejectedDate}, but rejected-data.json contains ${rejectedData.rows.length} rows.`
+        `Matched ${matchedRowIndexes.length} rejected rows for month ${getRejectedMonthFilter()}, but rejected-data.json contains ${rejectedData.rows.length} rows.`
       );
     }
 
@@ -579,7 +813,7 @@ async function main() {
       return;
     }
 
-    await context.close();
+    await context.close().catch(() => null);
   }
 }
 

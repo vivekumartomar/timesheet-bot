@@ -12,6 +12,7 @@ const DEBUG_DIR = path.join(__dirname, "..", "debug");
 const USER_DATA_DIR = path.join(__dirname, "..", ".playwright-profile");
 const DEFAULT_SSO_WAIT_MS = Number(process.env.SSO_WAIT_MS || 120000);
 const DEFAULT_CAPTCHA_WAIT_MS = Number(process.env.CAPTCHA_WAIT_MS || 120000);
+const DEFAULT_SPLIT_HOURS = Number(process.env.DEFAULT_SPLIT_HOURS || 2);
 const DEFAULT_CHROME_PATHS = [
   process.env.BROWSER_PATH,
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
@@ -53,7 +54,7 @@ function loadWeekData() {
     throw new Error("week-data.json must contain an array of timesheet rows.");
   }
 
-  return parsed;
+  return expandWeekData(parsed);
 }
 
 function normalizeValue(value) {
@@ -62,6 +63,96 @@ function normalizeValue(value) {
 
 function normalizeForMatch(value) {
   return normalizeValue(value).toLowerCase();
+}
+
+function pickRandomItem(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return "";
+  }
+
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+function titleCase(value) {
+  return normalizeValue(value)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function buildDescriptionOptions(row) {
+  const project = titleCase(row.project || "project work");
+  const qpmTask = normalizeValue(row.qpmTask || "assigned QPM task");
+  const task = normalizeValue(row.task || "task");
+  const subTask = normalizeValue(row.subTask || "sub task");
+
+  return [
+    `Worked on ${project} for ${task.toLowerCase()} under ${subTask.toLowerCase()}.`,
+    `Handled ${qpmTask.toLowerCase()} for ${project} with focus on ${subTask.toLowerCase()}.`,
+    `Spent time on ${task.toLowerCase()} and ${subTask.toLowerCase()} for ${project}.`,
+    `Continued ${project} work for ${qpmTask.toLowerCase()} and updated ${subTask.toLowerCase()}.`,
+    `Completed ${subTask.toLowerCase()} activities for ${project} as part of ${task.toLowerCase()}.`,
+    `Progressed ${qpmTask.toLowerCase()} work in ${project} with ${subTask.toLowerCase()} effort.`
+  ];
+}
+
+function buildGeneratedDescription(row, chunkIndex, chunkCount) {
+  const manualNotes = normalizeValue(row.notes || row.description);
+  if (manualNotes) {
+    return manualNotes;
+  }
+
+  const notesOptions = Array.isArray(row.notesOptions) && row.notesOptions.length > 0
+    ? row.notesOptions
+    : buildDescriptionOptions(row);
+  const selected = pickRandomItem(notesOptions) || "Worked on assigned project activities.";
+
+  if (chunkCount <= 1) {
+    return selected;
+  }
+
+  const chunkLabels = ["first", "second", "third", "fourth", "fifth", "sixth"];
+  const chunkLabel = chunkLabels[chunkIndex] || `part ${chunkIndex + 1}`;
+  return `${selected} ${chunkLabel.charAt(0).toUpperCase() + chunkLabel.slice(1)} ${chunkCount > 1 ? `2-hour slot` : "slot"}.`;
+}
+
+function expandWeekData(rows) {
+  const expandedRows = [];
+
+  for (const row of rows) {
+    const totalHours = Number(row.hours ?? row.totalHours ?? DEFAULT_SPLIT_HOURS);
+    const splitHours = Number(row.splitHours || DEFAULT_SPLIT_HOURS);
+
+    if (!Number.isFinite(totalHours) || totalHours <= 0) {
+      continue;
+    }
+
+    if (!Number.isFinite(splitHours) || splitHours <= 0 || totalHours <= splitHours) {
+      expandedRows.push({
+        ...row,
+        hours: totalHours,
+        notes: buildGeneratedDescription(row, 0, 1)
+      });
+      continue;
+    }
+
+    const chunkCount = Math.ceil(totalHours / splitHours);
+    let remainingHours = totalHours;
+
+    for (let index = 0; index < chunkCount; index += 1) {
+      const chunkHours = Math.min(splitHours, remainingHours);
+      remainingHours -= chunkHours;
+
+      expandedRows.push({
+        ...row,
+        hours: chunkHours,
+        notes: buildGeneratedDescription(row, index, chunkCount)
+      });
+    }
+  }
+
+  return expandedRows;
 }
 
 async function getSelectOptionLabels(selectLocator) {

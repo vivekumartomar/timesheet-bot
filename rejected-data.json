@@ -1,5 +1,4 @@
 {
-  "rejectedDate": "2026-04-21",
   "rows": [
     {
       "project": "Future Foam - ET - May 2025 - May 2026",
@@ -7,8 +6,13 @@
       "task": "Development",
       "subTask": "Coding",
       "status": "Completed",
-      "hours": 2,
-      "notes": "Updated rejected task entry after correction"
+      "hours": 8,
+      "notesOptions": [
+        "Updated rejected development work after correction.",
+        "Refined rejected task details and corrected implementation notes.",
+        "Adjusted project updates for the rejected development entry.",
+        "Completed corrected development work and refreshed task description."
+      ]
     }
   ]
 }

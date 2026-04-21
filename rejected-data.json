@@ -1,0 +1,14 @@
+{
+  "rejectedDate": "2026-04-21",
+  "rows": [
+    {
+      "project": "Future Foam - ET - May 2025 - May 2026",
+      "qpmTask": "Safety application feedback changes",
+      "task": "Development",
+      "subTask": "Coding",
+      "status": "Completed",
+      "hours": 2,
+      "notes": "Updated rejected task entry after correction"
+    }
+  ]
+}

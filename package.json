@@ -1,0 +1,21 @@
+{
+  "name": "timesheet-bot",
+  "version": "1.0.0",
+  "description": "Playwright automation for filling timesheets from JSON data.",
+  "main": "scripts/fill-timesheet.js",
+  "scripts": {
+    "fill-timesheet": "node scripts/fill-timesheet.js",
+    "fill-rejected-tasks": "node scripts/fill-rejected-tasks.js"
+  },
+  "keywords": [
+    "playwright",
+    "timesheet",
+    "automation"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "playwright": "^1.54.0"
+  }
+}

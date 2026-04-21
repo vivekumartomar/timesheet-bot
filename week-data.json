@@ -1,0 +1,42 @@
+[
+  {
+    "date": "2026-04-21",
+    "project": "Future Foam - ET - May 2025 - May 2026",
+    "qpmTask": "Safety application feedback changes",
+    "task": "Development",
+    "subTask": "Analysis/Research",
+    "status": "Completed",
+    "hours": 2,
+    "notes": "Worked on requirement analysis and task planning"
+  },
+  {
+    "date": "2026-04-21",
+    "project": "Future Foam - ET - May 2025 - May 2026",
+    "qpmTask": "Safety application feedback changes",
+    "task": "Development",
+    "subTask": "Coding",
+    "status": "Completed",
+    "hours": 2,
+    "notes": "Implemented assigned changes and code updates"
+  },
+  {
+    "date": "2026-04-21",
+    "project": "Future Foam - ET - May 2025 - May 2026",
+    "qpmTask": "Safety application feedback changes",
+    "task": "Testing",
+    "subTask": "Coding",
+    "status": "Completed",
+    "hours": 2,
+    "notes": "Performed validation and fixed identified issues"
+  },
+  {
+    "date": "2026-04-21",
+    "project": "Future Foam - ET - May 2025 - May 2026",
+    "qpmTask": "Safety application feedback changes",
+    "task": "Testing",
+    "subTask": "Unit Testing",
+    "status": "Completed",
+    "hours": 2,
+    "notes": "Completed final testing and status update"
+  }
+]
